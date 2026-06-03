@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.db
+.env
+backend/.env
+
+# React
+node_modules/
+dist/
+
+# VS Code
+.vscode/
+
+# Local workspace
+repo/
+
+# Mac/Linux
+.DS_Store
+
+# Build files
+build/
