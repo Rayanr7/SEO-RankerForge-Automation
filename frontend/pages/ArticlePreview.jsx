@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { ExternalLink } from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
+import { ArrowLeft, ExternalLink, Sparkles } from 'lucide-react';
 import ArticleContent from '../components/ArticleContent';
 import { api } from '../utils/api';
 
@@ -20,7 +20,7 @@ export default function ArticlePreview() {
   }, [id]);
 
   if (!article || !preview) {
-    return <main className="source-preview-loading"><p>{error || 'Building website-style review...'}</p></main>;
+    return <main className="source-preview-loading"><div><Sparkles size={20} /><p>{error || 'Building website-style review...'}</p>{error && <Link to={`/review-article/${id}`}><ArrowLeft size={14} />Return to article editor</Link>}</div></main>;
   }
 
   return (
@@ -35,6 +35,10 @@ export default function ArticlePreview() {
         '--preview-align': preview.theme.alignment,
       }}
     >
+      <div className="source-preview-toolbar">
+        <Link to={`/review-article/${id}`}><ArrowLeft size={14} />Back to editor</Link>
+        <span><Sparkles size={13} />VISUAL PREVIEW · NOT PUBLISHED</span>
+      </div>
       <header className="source-preview-nav">
         <strong>{preview.site_name}</strong>
         <nav>{preview.nav.slice(0, 5).map((item) => <span key={item}>{item}</span>)}</nav>

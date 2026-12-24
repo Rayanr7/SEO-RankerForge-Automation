@@ -1,187 +1,125 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import {
-  ArrowRight,
-  BarChart3,
-  BookOpen,
-  Bot,
-  CalendarClock,
-  CheckCircle2,
-  FileText,
-  Layers,
-  Search,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react';
 import { getSession } from '../utils/api';
+import LandingDetails from '../components/LandingDetails';
 
-const chapters = [
-  {
-    number: '01',
-    title: 'SEO Workflow Basics',
-    text: 'Understand the repeatable loop behind high-performing content: research, draft, review, publish, and measure.',
-    links: ['Search intent', 'Content calendar', 'Workflow logs'],
-    icon: BookOpen,
-  },
-  {
-    number: '02',
-    title: 'Keyword Research',
-    text: 'Find topic ideas from competitor URLs and turn them into article-ready search opportunities.',
-    links: ['URL extraction', 'Intent labels', 'Keyword backlog'],
-    icon: Search,
-  },
-  {
-    number: '03',
-    title: 'AI Draft Generation',
-    text: 'Generate structured blog drafts from a target keyword, tone, length, and optional publishing schedule.',
-    links: ['Gemini-ready prompts', 'Fallback drafts', 'Tone controls'],
-    icon: Bot,
-  },
-  {
-    number: '04',
-    title: 'Review & Publishing',
-    text: 'Edit generated content, save drafts, publish immediately, or schedule posts for later.',
-    links: ['Editorial review', 'Draft status', 'Scheduled posts'],
-    icon: FileText,
-  },
-  {
-    number: '05',
-    title: 'Analytics & Logs',
-    text: 'Track content output, publishing status, generated keywords, and every major workflow event.',
-    links: ['Dashboard metrics', 'Activity logs', 'Published blogs'],
-    icon: BarChart3,
-  },
-  {
-    number: '06',
-    title: 'Secure Free-Tier Stack',
-    text: 'Run the MVP with React, FastAPI, SQLite, hashed passwords, and token-based auth.',
-    links: ['JWT auth', 'SQLite storage', 'Zero-cost deploy'],
-    icon: ShieldCheck,
-  },
+const agents = [
+  { name: 'Scout', job: 'Scrapes the page', text: 'Give it a competitor URL. It reads the titles, headings and copy, then pulls out keywords and tags each with search intent.' },
+  { name: 'Writer', job: 'Drafts the article', text: 'Takes your keyword, tone and length and builds a structured draft with a title and headings.' },
+  { name: 'Publisher', job: 'Uploads after review', text: 'You read and edit first. Then the post goes to WordPress, Ghost or Webflow, now or on a schedule.' },
+  { name: 'Analyst', job: 'Tracks the work', text: 'Counts drafts, published posts and keywords, and logs each step so you can see what happened.' },
 ];
+const words = ['crm for startups', 'best sales pipeline', 'crm pricing', 'lead tracking tool', 'free crm'];
+const draft = 'How to choose a CRM for a small startup. Start with the pipeline you already have, then list the three reports your team checks every week…';
+const logs = [
+  ['Opening competitor page', 'Reading title and headings', 'Finding repeated phrases', 'Tagging search intent'],
+  ['Loading keyword and tone', 'Outlining headings', 'Writing sections', 'Saving draft'],
+  ['Waiting for your review', 'Preparing title and body', 'Sending to your site', 'Marked as published'],
+  ['Counting posts', 'Counting keywords', 'Reading activity log', 'Updating dashboard'],
+];
+const clamp = (v) => Math.min(1, Math.max(0, v));
 
-const tools = [
-  ['Article Generator', 'Create SEO-ready drafts from keyword, tone, and length controls.', Sparkles],
-  ['Keyword Hunter', 'Scrape a page and build a keyword list with intent tags.', Search],
-  ['Publishing Queue', 'Move posts from draft to scheduled or published states.', CalendarClock],
-  ['Content Dashboard', 'See output, activity, drafts, and published content at a glance.', Layers],
-];
+function Scene({ step, t }) {
+  if (step === 0) return (
+    <div className="lp-split">
+      <div className="lp-page">
+        <i className="lp-scan" style={{ top: `${t * 100}%` }} />
+        {[70, 95, 88, 40, 92, 80, 60, 90].map((w, i) => <b key={i} className={t > i / 8 ? 'hit' : ''} style={{ width: `${w}%` }} />)}
+      </div>
+      <ul className="lp-chips">{words.map((w, i) => <li key={w} className={t > (i + 1) / 7 ? 'on' : ''}>{w}</li>)}</ul>
+    </div>
+  );
+  if (step === 1) return <div className="lp-doc"><h4>Draft</h4><p>{draft.slice(0, Math.round(draft.length * clamp(t * 1.2)))}<span className="lp-caret" /></p></div>;
+  if (step === 2) return (
+    <div className="lp-doc">
+      {['Review draft', 'Add title and description', 'Upload to WordPress', 'Published'].map((s, i) => (
+        <div key={s} className={`lp-check ${t > i / 4 + 0.08 ? 'on' : ''}`}><span>✓</span>{s}</div>
+      ))}
+      <div className="lp-meter"><i style={{ width: `${clamp(t * 1.15) * 100}%` }} /></div>
+    </div>
+  );
+  return (
+    <div className="lp-doc">
+      <h4>Workspace activity (example)</h4>
+      <div className="lp-bars">{[28, 40, 35, 55, 62, 74, 70, 92].map((h, i) => <i key={i} style={{ height: `${h * clamp(t * 1.8 - i * 0.1)}%` }} />)}</div>
+    </div>
+  );
+}
 
 export default function Landing() {
+  const ref = useRef(null);
+  const [p, setP] = useState(0);
+
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const el = ref.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      setP(clamp(-r.top / (r.height - window.innerHeight)));
+    };
+    const onScroll = () => { if (!frame) frame = requestAnimationFrame(update); };
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
   if (getSession()) return <Navigate to="/dashboard" replace />;
 
-  return (
-    <main className="seo-landing">
-      <div className="promo-bar">
-        <span>Add an AI SEO operator to your content team</span>
-        <Link to="/signup">Start building <ArrowRight size={14} /></Link>
-      </div>
+  const step = Math.min(3, Math.floor(p * 4));
+  const t = clamp(p * 4 - step);
+  const jump = (i) => {
+    const el = ref.current;
+    const top = el.getBoundingClientRect().top + window.scrollY;
+    window.scrollTo({ top: top + ((i + 0.6) / 4) * (el.offsetHeight - window.innerHeight), behavior: 'smooth' });
+  };
 
-      <header className="marketing-nav">
-        <Link className="marketing-brand" to="/">RankForge</Link>
-        <nav>
-          <a href="#chapters">Guide</a>
-          <a href="#tools">Tools</a>
-          <a href="#workflow">Workflow</a>
-          <Link to="/login">Sign in</Link>
-          <Link className="nav-cta" to="/signup">Sign up</Link>
-        </nav>
+  return (
+    <main className="lp">
+      <header className="lp-nav">
+        <Link to="/" className="lp-logo">RankForge</Link>
+        <nav><a href="#how">How it works</a><Link to="/login">Sign in</Link><Link className="lp-btn" to="/signup">Create account</Link></nav>
       </header>
 
-      <section className="guide-hero">
-        <div className="guide-label">RankForge</div>
-        <h1>AI SEO Automation Engine</h1>
-        <p>
-          A practical, product-ready SEO workflow for generating blogs, extracting keywords, reviewing drafts, publishing content, and measuring activity without paid infrastructure.
-        </p>
-        <div className="guide-index" aria-label="SEO automation guide chapters">
-          {chapters.map((chapter) => (
-            <a key={chapter.number} href={`#chapter-${chapter.number}`}>
-              <span>{chapter.title}</span>
-              <strong>{chapter.number}</strong>
-            </a>
-          ))}
-        </div>
+      <section className="lp-hero">
+        <h1>From a competitor’s page to your published post</h1>
+        <p>Four agents research, write, publish and track your SEO content. You approve what goes live.</p>
+        <div><Link className="lp-btn" to="/signup">Create account</Link><a className="lp-btn alt" href="#how">Watch it work</a></div>
       </section>
 
-      <section className="intro-band" id="chapters">
-        <h2>Six modules to build and operate your SEO content engine.</h2>
-        <p>
-          RankForge turns the abstract project scope into a usable product path: authenticated users, article generation, keyword extraction, editorial review, publishing, and analytics.
-        </p>
-      </section>
-
-      <section className="chapter-grid">
-        {chapters.map(({ number, title, text, links, icon: Icon }) => (
-          <article className="chapter-card" id={`chapter-${number}`} key={number}>
-            <div className="chapter-number">/{number}</div>
-            <Icon size={28} />
-            <h3>{title}</h3>
-            <p>{text}</p>
-            <ul>
-              {links.map((link) => (
-                <li key={link}><CheckCircle2 size={16} /> {link}</li>
-              ))}
-            </ul>
-          </article>
-        ))}
-      </section>
-
-      <section className="tool-band" id="tools">
-        <div>
-          <p className="eyebrow">Core tools</p>
-          <h2>Everything needed for the first RankForge demo.</h2>
-        </div>
-        <div className="tool-list">
-          {tools.map(([title, text, Icon]) => (
-            <div className="tool-item" key={title}>
-              <Icon size={22} />
-              <div>
-                <h3>{title}</h3>
-                <p>{text}</p>
-              </div>
+      <section id="how" ref={ref} className="lp-film">
+        <div className="lp-stage">
+          <div className="lp-rail">
+            {agents.map((a, i) => (
+              <button key={a.name} onClick={() => jump(i)} className={i === step ? 'now' : i < step ? 'done' : ''} aria-current={i === step ? 'step' : undefined}>
+                <strong>{a.name}</strong><small>{a.job}</small>
+                <i style={{ transform: `scaleX(${i < step ? 1 : i === step ? t : 0})` }} />
+              </button>
+            ))}
+          </div>
+          <div className="lp-view">
+            <div className="lp-copy" key={step}><h2>{agents[step].job}</h2><p>{agents[step].text}</p></div>
+            <div className="lp-screen">
+              <div className="lp-url">{['competitor.example/blog', 'rankforge / new article', 'rankforge / review', 'rankforge / analytics'][step]}</div>
+              <Scene step={step} t={t} />
+              <ol className="lp-log">{logs[step].map((l, i) => <li key={l} className={t >= i / 4 ? 'on' : ''}>{l}<em>{t >= (i + 1) / 4 ? 'done' : t >= i / 4 ? 'running' : 'queued'}</em></li>)}</ol>
             </div>
-          ))}
+          </div>
         </div>
       </section>
 
-      <section className="workflow-panel" id="workflow">
-        <div>
-          <p className="eyebrow">Live workflow</p>
-          <h2>Go from keyword to published post in one session.</h2>
-          <p>
-            Start with a keyword or competitor URL, generate a draft, refine the content, publish it, and confirm the activity in analytics.
-          </p>
-        </div>
-        <div className="workflow-steps">
-          <span>Keyword</span>
-          <span>Draft</span>
-          <span>Review</span>
-          <span>Publish</span>
-          <span>Measure</span>
-        </div>
-        <Link className="primary-button orange-button" to="/signup">
-          Open RankForge <ArrowRight size={18} />
-        </Link>
-      </section>
+      <LandingDetails />
 
-      <footer className="marketing-footer">
-        <div>
-          <strong>RankForge</strong>
-          <p>AI-powered SEO content automation for creators, marketers, bloggers, and small businesses.</p>
-        </div>
-        <div>
-          <span>Product</span>
-          <Link to="/signup">Article Generator</Link>
-          <Link to="/signup">Keyword Hunter</Link>
-          <Link to="/signup">Analytics</Link>
-        </div>
-        <div>
-          <span>Stack</span>
-          <p>React</p>
-          <p>FastAPI</p>
-          <p>SQLite</p>
-        </div>
-      </footer>
+      <section className="lp-end">
+        <h2>Put your first keyword to work</h2>
+        <Link className="lp-btn" to="/signup">Create account</Link>
+      </section>
     </main>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CalendarClock, CheckCircle2, ExternalLink, FileDown, ImageDown, KeyRound, Send } from 'lucide-react';
+import { CalendarClock, CheckCircle2, ExternalLink, FileDown, ImageDown, KeyRound, RefreshCw, Send } from 'lucide-react';
 import { api, downloadApi } from '../utils/api';
 
 function toLocalDateTime(value) {
@@ -16,6 +16,7 @@ export default function ReviewArticle() {
   const [article, setArticle] = useState(null);
   const [handoff, setHandoff] = useState(null);
   const [publishing, setPublishing] = useState(false);
+  const [regenerating, setRegenerating] = useState('');
   const [scheduledAt, setScheduledAt] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -57,12 +58,47 @@ export default function ReviewArticle() {
     }
   }
 
-  async function regenerate() {
+  async function regenerateBlog() {
+    setRegenerating('blog');
     setError('');
-    const updated = await api(`/articles/${id}/regenerate`, { method: 'POST' });
-    setArticle(updated);
-    await refreshHandoff();
-    setMessage('Regenerated');
+    try {
+      const updated = await api(`/articles/${id}/regenerate/blog`, { method: 'POST' });
+      setArticle((current) => ({
+        ...current,
+        title: updated.title,
+        content: updated.content,
+        generation_source: updated.generation_source,
+        updated_at: updated.updated_at,
+      }));
+      setMessage('Blog content regenerated. Your cover image was left unchanged.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRegenerating('');
+    }
+  }
+
+  async function regenerateImage() {
+    setRegenerating('image');
+    setError('');
+    try {
+      const updated = await api(`/articles/${id}/regenerate/image`, {
+        method: 'POST',
+        body: JSON.stringify({ title: article.title, content: article.content }),
+      });
+      setArticle((current) => ({
+        ...current,
+        image_url: updated.image_url,
+        image_alt: updated.image_alt,
+        image_metadata: updated.image_metadata,
+        updated_at: updated.updated_at,
+      }));
+      setMessage('Cover image regenerated. Your blog content was left unchanged.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRegenerating('');
+    }
   }
 
   async function publish() {
@@ -103,16 +139,16 @@ export default function ReviewArticle() {
   const selectedPublisher = article.publisher || handoff?.selected_publisher || 'wordpress';
 
   return (
-    <section className="page editor-page">
-      <div className="page-heading">
-        <div><p className="eyebrow">Review</p><h1>Edit Article</h1></div>
+    <section className="page workspace-page editor-page">
+      <div className="workspace-page-heading review-page-heading">
+        <div><p className="eyebrow">Editorial review</p><h1>Polish your article</h1><p>Make final edits, choose a publishing destination, and decide when it should go live.</p></div>
         <small className={`status ${article.status.toLowerCase()}`}>{article.status}</small>
       </div>
       {message && <p className="success">{message}</p>}
       {error && <p className="error">{error}</p>}
       {article.generation_source === 'offline_fallback' && (
         <p className="notice">
-          AI blog generation is not configured, so this is a topic-centered offline draft. Add <code>GROQ_API_KEY</code> to generate richer subject-specific content.
+          AI providers did not return an article, so this is a local fallback draft. Check the backend logs and verify <code>OPENROUTER_API_KEY</code> and your configured provider keys.
         </p>
       )}
       <div className="panel editor">
@@ -179,7 +215,41 @@ export default function ReviewArticle() {
           {handoff?.payload?.target_url && <small>Destination: {handoff.payload.target_url}</small>}
         </div>
         <label>Title<input value={article.title} onChange={(e) => setArticle({ ...article, title: e.target.value })} /></label>
+        <div className="editor-regeneration-bar">
+          <div>
+            <strong>Cover image</strong>
+            <small>
+              {article.image_metadata
+                ? `${article.image_metadata.provider || 'Stock image'} · ${article.image_metadata.license || 'License details saved'}`
+                : 'Find a new image or try the configured generation fallback.'}
+            </small>
+          </div>
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={Boolean(regenerating) || publishing}
+            onClick={regenerateImage}
+          >
+            <RefreshCw className={regenerating === 'image' ? 'regeneration-spinning' : ''} size={15} />
+            {regenerating === 'image' ? 'Regenerating image…' : 'Regenerate image'}
+          </button>
+        </div>
         <img className="editor-cover" src={article.image_url} alt={article.image_alt || article.title} />
+        <div className="editor-regeneration-bar">
+          <div>
+            <strong>Blog content</strong>
+            <small>Rewrite the article with the configured LLM. The cover image stays unchanged.</small>
+          </div>
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={Boolean(regenerating) || publishing}
+            onClick={regenerateBlog}
+          >
+            <RefreshCw className={regenerating === 'blog' ? 'regeneration-spinning' : ''} size={15} />
+            {regenerating === 'blog' ? 'Regenerating blog…' : 'Regenerate blog'}
+          </button>
+        </div>
         <label>Content<textarea value={article.content} onChange={(e) => setArticle({ ...article, content: e.target.value })} /></label>
         <label>
           Publish schedule
@@ -190,7 +260,6 @@ export default function ReviewArticle() {
           <button className="secondary-button" disabled={!scheduledAt} onClick={() => save('Draft', scheduledAt)}>
             <CalendarClock size={17} /> Schedule Article
           </button>
-          <button className="secondary-button" onClick={regenerate}>Regenerate</button>
           <a className="secondary-button" href={`/review-article/${article.id}/preview`} target="_blank" rel="noreferrer">
             <ExternalLink size={17} /> Open Site Review
           </a>

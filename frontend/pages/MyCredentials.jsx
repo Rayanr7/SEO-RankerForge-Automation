@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, KeyRound, Save } from 'lucide-react';
+import { CheckCircle2, LockKeyhole, Save, ShieldCheck } from 'lucide-react';
 import { api } from '../utils/api';
 
 const blankCredential = {
@@ -17,6 +17,8 @@ const publishers = [
   {
     id: 'wordpress',
     title: 'WordPress Publisher',
+    logo: '/logos/wordpress.png',
+    logoAlt: 'WordPress',
     fields: [
       ['site_url', 'Site URL', 'https://example.com'],
       ['username', 'Username or Email', 'editor@example.com'],
@@ -26,6 +28,8 @@ const publishers = [
   {
     id: 'ghost',
     title: 'Ghost Publisher',
+    logo: '/logos/ghost-publisher.png',
+    logoAlt: 'Ghost',
     fields: [
       ['site_url', 'Admin API URL', 'https://example.ghost.io'],
       ['api_key', 'Admin API Key', 'id:secret'],
@@ -34,6 +38,8 @@ const publishers = [
   {
     id: 'webflow',
     title: 'Webflow Publisher',
+    logo: '/logos/webflow.webp',
+    logoAlt: 'Webflow',
     fields: [
       ['site_id', 'Site ID', 'webflow-site-id'],
       ['collection_id', 'Collection ID', 'blog-collection-id'],
@@ -54,6 +60,7 @@ export default function MyCredentials() {
   const [saving, setSaving] = useState('');
   const [status, setStatus] = useState({});
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     api('/credentials')
@@ -74,7 +81,8 @@ export default function MyCredentials() {
           return next;
         });
       })
-      .catch((err) => setError(err.message));
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
   }, []);
 
   function updateCredential(publisher, field, value) {
@@ -125,25 +133,31 @@ export default function MyCredentials() {
   }
 
   return (
-    <section className="page">
-      <div className="page-heading">
+    <section className="page workspace-page credentials-page">
+      <header className="workspace-page-heading">
         <div>
-          <p className="eyebrow">Publisher Interface</p>
-          <h1>My Credentials</h1>
+          <p className="eyebrow">Connected publishing</p>
+          <h1>Publisher connections</h1>
+          <p>Manage the site details used when preparing your content for publishing.</p>
         </div>
-      </div>
-      {error && <p className="error">{error}</p>}
+        <span className="workspace-heading-note"><ShieldCheck size={15} />Your publishing destinations</span>
+      </header>
+      <div className="credential-security-note"><span><LockKeyhole size={17} /></span><p><strong>Keep your access details up to date</strong><small>Saved secrets are masked and are not shown again here. Only enter a new secret when you want to replace the saved one.</small></p></div>
+      {error && <p className="workspace-alert" role="alert">{error}</p>}
+      {loading && <div className="credential-loading-note"><span className="article-spinning">◌</span> Loading saved publisher connections…</div>}
       <div className="credential-grid">
         {publishers.map((publisher) => {
           const item = credentials[publisher.id];
           const secretSaved = item.has_secret || item.has_api_key;
           return (
-            <form className="credential-card" key={publisher.id} onSubmit={(event) => saveCredential(event, publisher.id)}>
+            <form className={`credential-card workspace-credential-card${secretSaved ? ' credential-connected' : ''}`} key={publisher.id} onSubmit={(event) => saveCredential(event, publisher.id)}>
               <div className="credential-card-head">
-                <span className="credential-icon"><KeyRound size={20} /></span>
+                <span className={`credential-icon credential-icon-${publisher.id}`}>
+                  <img src={publisher.logo} alt={`${publisher.logoAlt} logo`} />
+                </span>
                 <div>
                   <h2>{publisher.title}</h2>
-                  {secretSaved && <small><CheckCircle2 size={14} /> Secret saved</small>}
+                  <small className={secretSaved ? 'credential-state-connected' : 'credential-state-idle'}><i />{secretSaved ? 'Connection details saved' : 'Not connected yet'}</small>
                 </div>
               </div>
               <div className="credential-fields">
@@ -163,10 +177,10 @@ export default function MyCredentials() {
                 })}
               </div>
               <div className="credential-actions">
-                {status[publisher.id] && <span className="success compact-success">{status[publisher.id]}</span>}
+                {status[publisher.id] && <span className="credential-saved-message"><CheckCircle2 size={14} />{status[publisher.id]}</span>}
                 <button className="primary-button" disabled={saving === publisher.id} type="submit">
                   <Save size={18} />
-                  <span>{saving === publisher.id ? 'Saving...' : 'Save'}</span>
+                  <span>{saving === publisher.id ? 'Saving...' : secretSaved ? 'Update connection' : 'Save connection'}</span>
                 </button>
               </div>
             </form>
