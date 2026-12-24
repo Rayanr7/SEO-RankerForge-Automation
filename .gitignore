@@ -24,6 +24,7 @@ backend/.data/
 # Frontend dependencies and generated bundles
 node_modules/
 **/node_modules/
+frontend/.vite/
 dist/
 **/dist/
 build/
