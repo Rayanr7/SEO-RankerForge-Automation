@@ -2,18 +2,27 @@ from __future__ import annotations
 
 import os
 import json
+import logging
 import re
 from collections import Counter
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+
+logger = logging.getLogger(__name__)
 
 
 class GeminiService:
     ARTICLE_WORD_COUNTS = {"Short": 200, "Medium": 350, "Long": 600}
 
     def __init__(self):
+        self.openrouter_api_key = self._secret("OPENROUTER_API_KEY")
+        self.openrouter_model = os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini")
         self.groq_api_key = self._secret("GROQ_API_KEY")
         self.groq_model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+        self.xai_api_key = self._secret("XAI_API_KEY") or self._secret("GROK_API_KEY")
+        self.grok_model = os.getenv("XAI_MODEL", "grok-4.7")
         self.api_key = os.getenv("GEMINI_API_KEY")
         self.client = None
         if self.api_key:
@@ -63,6 +72,32 @@ class GeminiService:
         )
         if context_block:
             prompt += f"\n\nArticle brief:\n{context_block}"
+        openrouter_text = self._openrouter_complete(prompt, max_tokens=2200)
+        if openrouter_text:
+            return self._normalize_article(
+                openrouter_text,
+                keyword,
+                tone,
+                length,
+                "openrouter",
+                website_context=website_context,
+                content_plan=content_plan,
+            )
+        try:
+            grok_text = self._grok_complete(prompt, max_output_tokens=2200)
+        except RuntimeError as exc:
+            logger.warning("Grok article generation failed; trying fallback providers: %s", exc)
+            grok_text = ""
+        if grok_text:
+            return self._normalize_article(
+                grok_text,
+                keyword,
+                tone,
+                length,
+                "grok",
+                website_context=website_context,
+                content_plan=content_plan,
+            )
         groq_text = self._groq_complete(prompt, max_tokens=2200)
         if groq_text:
             return self._normalize_article(
@@ -100,6 +135,11 @@ class GeminiService:
             "keyword | intent | trend score 1-100 | short market signal.\n\n"
             + content[:8000]
         )
+        openrouter_text = self._openrouter_complete(prompt, max_tokens=1800)
+        if openrouter_text:
+            parsed = self._parse_keywords(openrouter_text, count)
+            if len(parsed) >= count:
+                return parsed[:count]
         groq_text = self._groq_complete(prompt, max_tokens=1800)
         if groq_text:
             parsed = self._parse_keywords(groq_text, count)
@@ -133,10 +173,12 @@ class GeminiService:
             f"Article title: {title}\nKeyword: {keyword}\nArticle summary: {article_summary[:1200]}\n"
             f"Supporting keywords: {support}\nWebsite context: {website_context[:1200]}"
         )
-        groq_text = self._groq_complete(prompt, max_tokens=80)
-        if not groq_text:
+        label_text = self._openrouter_complete(prompt, max_tokens=80)
+        if not label_text:
+            label_text = self._groq_complete(prompt, max_tokens=80)
+        if not label_text:
             return self._fallback_cover_label(title, keyword)
-        label = re.sub(r"[^A-Za-z0-9 &-]+", " ", groq_text).strip()
+        label = re.sub(r"[^A-Za-z0-9 &-]+", " ", label_text).strip()
         label = re.sub(r"\s+", " ", label)
         words = label.split()
         label = " ".join(words[:7])
@@ -152,6 +194,67 @@ class GeminiService:
             "headings": headings,
             "readability": "Good" if len(words) >= 500 and headings >= 3 else "Needs more depth",
         }
+
+    def _openrouter_complete(self, prompt: str, max_tokens: int = 1200) -> str:
+        if not self.openrouter_api_key:
+            return ""
+        body = {
+            "model": self.openrouter_model,
+            "messages": [
+                {"role": "system", "content": "You are RankForge, a precise SEO content assistant. Follow output format instructions exactly."},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.35,
+            "max_tokens": max_tokens,
+        }
+        request = Request(
+            "https://openrouter.ai/api/v1/chat/completions",
+            data=json.dumps(body).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self.openrouter_api_key}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "RankForge/0.1",
+            },
+        )
+        try:
+            with urlopen(request, timeout=90) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            try:
+                error_data = json.loads(exc.read().decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                error_data = {}
+            provider_error = error_data.get("error")
+            if isinstance(provider_error, dict):
+                detail = provider_error.get("message")
+            elif isinstance(provider_error, str):
+                detail = provider_error
+            else:
+                detail = error_data.get("message")
+            detail = detail.strip()[:240] if isinstance(detail, str) else ""
+            logger.warning(
+                "OpenRouter completion returned HTTP %s%s.",
+                exc.code,
+                f": {detail}" if detail else "",
+            )
+            return ""
+        except (URLError, TimeoutError) as exc:
+            logger.warning("Could not connect to OpenRouter: %s", exc)
+            return ""
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            logger.warning("OpenRouter returned an invalid response: %s", exc)
+            return ""
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            logger.warning("OpenRouter returned no completion choices.")
+            return ""
+        message = choices[0].get("message")
+        text = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            logger.warning("OpenRouter returned an empty completion.")
+            return ""
+        return text.strip()
 
     def _fallback_article(
         self,
@@ -251,9 +354,103 @@ Start with one simple action, review the result, and build from there. A measure
         try:
             with urlopen(request, timeout=30) as response:
                 data = json.loads(response.read().decode("utf-8"))
-            return (data.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
-        except Exception:
+        except HTTPError as exc:
+            try:
+                error_data = json.loads(exc.read().decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                error_data = {}
+            provider_error = error_data.get("error")
+            if isinstance(provider_error, dict):
+                detail = provider_error.get("message")
+            elif isinstance(provider_error, str):
+                detail = provider_error
+            else:
+                detail = error_data.get("message")
+            detail = detail.strip()[:240] if isinstance(detail, str) else ""
+            logger.warning(
+                "Groq completion returned HTTP %s%s.",
+                exc.code,
+                f": {detail}" if detail else "",
+            )
             return ""
+        except (URLError, TimeoutError) as exc:
+            logger.warning("Could not connect to Groq: %s", exc)
+            return ""
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            logger.warning("Groq returned an invalid response: %s", exc)
+            return ""
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            logger.warning("Groq returned no completion choices.")
+            return ""
+        message = choices[0].get("message")
+        text = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            logger.warning("Groq returned an empty completion.")
+            return ""
+        return text.strip()
+
+    def _grok_complete(self, prompt: str, max_output_tokens: int = 1200) -> str:
+        if not self.xai_api_key:
+            return ""
+        body = {
+            "model": self.grok_model,
+            "input": [
+                {
+                    "role": "system",
+                    "content": "You are RankForge, a precise SEO content assistant. Follow output format instructions exactly.",
+                },
+                {"role": "user", "content": prompt},
+            ],
+            "max_output_tokens": max_output_tokens,
+            "store": False,
+        }
+        request = Request(
+            "https://api.grok.com/v1/responses",
+            data=json.dumps(body).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self.xai_api_key}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "RankForge/0.1",
+            },
+        )
+        try:
+            with urlopen(request, timeout=90) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            try:
+                error_data = json.loads(exc.read().decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                error_data = {}
+            provider_error = error_data.get("error")
+            if isinstance(provider_error, dict):
+                detail = provider_error.get("message")
+            elif isinstance(provider_error, str):
+                detail = provider_error
+            else:
+                detail = error_data.get("message")
+            detail = detail.strip()[:240] if isinstance(detail, str) else ""
+            message = f"Grok API returned HTTP {exc.code} while generating the article"
+            if detail:
+                message += f": {detail}"
+            raise RuntimeError(f"{message}.") from exc
+        except (URLError, TimeoutError) as exc:
+            raise RuntimeError("Could not connect to the Grok API while generating the article.") from exc
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise RuntimeError("Grok API returned an invalid response.") from exc
+
+        text = data.get("output_text")
+        if not isinstance(text, str):
+            text_parts = []
+            for item in data.get("output", []):
+                for content in item.get("content", []):
+                    if content.get("type") == "output_text" and isinstance(content.get("text"), str):
+                        text_parts.append(content["text"])
+            text = "\n".join(text_parts)
+        if not text.strip():
+            raise RuntimeError("Grok API returned no article text.")
+        return text.strip()
 
     def _secret(self, name: str) -> str | None:
         value = os.getenv(name)

@@ -42,6 +42,7 @@ class PublishingAgent(BaseAgent):
             target_url_message=state.get("target_url_message"),
             image_url=cover.get("image_url"),
             image_alt=cover.get("image_alt"),
+            image_metadata=cover.get("image_metadata"),
             publisher=publisher,
         )
         credential = self._credential(state["user_id"], publisher)

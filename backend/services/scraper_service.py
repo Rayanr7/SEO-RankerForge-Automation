@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import base64
 import html as html_lib
+import json
+import os
 import re
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlparse
 from urllib.request import Request, urlopen
@@ -66,7 +69,14 @@ class _TextParser(HTMLParser):
 
 
 class ScraperService:
+    def __init__(self):
+        self.crawl4ai_api_key = self._secret("CRAWL4AI_API_KEY")
+
     def scrape_content(self, url: str) -> dict:
+        if self.crawl4ai_api_key:
+            _, html = self._fetch_html(url)
+            return self.extract_metadata(html)
+
         request = Request(url, headers={"User-Agent": "RankForgeBot/0.1"})
         try:
             with urlopen(request, timeout=10) as response:
@@ -317,12 +327,70 @@ class ScraperService:
         }
 
     def _fetch_html(self, url: str) -> tuple[str, str]:
+        if self.crawl4ai_api_key:
+            body = json.dumps(
+                {
+                    "url": url,
+                    "format": "both",
+                    "parse": ["links", "metadata"],
+                    "timeout": 45,
+                    "max_chars": 200000,
+                }
+            ).encode("utf-8")
+            request = Request(
+                "https://api.crawl4ai.com/tools/scrape",
+                data=body,
+                headers={
+                    "x-api-key": self.crawl4ai_api_key,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "User-Agent": "RankForge/0.1",
+                },
+            )
+            try:
+                with urlopen(request, timeout=55) as response:
+                    result = json.loads(response.read().decode("utf-8"))
+            except HTTPError as exc:
+                raise RuntimeError(f"Crawl4AI returned HTTP {exc.code} while scraping the website.") from exc
+            except (URLError, TimeoutError) as exc:
+                raise RuntimeError("Could not connect to Crawl4AI while scraping the website.") from exc
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise RuntimeError("Crawl4AI returned an invalid response.") from exc
+
+            if result.get("error"):
+                message = result.get("message") or "The Crawl4AI request failed."
+                raise RuntimeError(f"Crawl4AI error: {message}")
+            data = result.get("data") or result
+            html = data.get("html")
+            if not isinstance(html, str) or not html.strip():
+                raise RuntimeError("Crawl4AI did not return HTML for the requested website.")
+            return data.get("url") or url, html
+
         request = Request(url, headers={"User-Agent": "RankForgeBot/0.1"})
         with urlopen(request, timeout=10) as response:
             content_type = response.headers.get("content-type", "")
             if "text/html" not in content_type and "application/xhtml" not in content_type:
                 raise ValueError("URL did not return HTML")
             return response.geturl(), response.read().decode("utf-8", errors="ignore")
+
+    def _secret(self, name: str) -> str | None:
+        value = os.getenv(name)
+        if value:
+            return value
+        env_path = Path(__file__).resolve().parents[1] / ".env"
+        if not env_path.exists():
+            return None
+        try:
+            for line in env_path.read_text(encoding="utf-8").splitlines():
+                clean = line.strip()
+                if not clean or clean.startswith("#") or "=" not in clean:
+                    continue
+                key, raw_value = clean.split("=", 1)
+                if key.strip() == name:
+                    return raw_value.strip().strip('"').strip("'")
+        except OSError:
+            return None
+        return None
 
     def _normalize_url(self, url: str) -> str | None:
         candidate = (url or "").strip()

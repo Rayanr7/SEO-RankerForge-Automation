@@ -6,10 +6,11 @@ from fastapi.responses import Response
 
 from database import get_db, utc_now, write_log
 from agents.orchestrator import OrchestratorAgent
-from schemas import ArticleCreate, ArticleGenerateRequest, ArticlePublishRequest, ArticleUpdate, WebsiteTargetRequest
+from schemas import ArticleCreate, ArticleGenerateRequest, ArticleImageRegenerateRequest, ArticlePublishRequest, ArticleUpdate, WebsiteTargetRequest
 from services.article_service import ArticleService
 from services.gemini_service import GeminiService
 from services.scraper_service import ScraperService
+from tools.image_tool import ImageTool
 from tools.wordpress_tool import WordPressTool
 from utils.security import current_user
 
@@ -18,6 +19,7 @@ gemini = GeminiService()
 scraper = ScraperService()
 article_service = ArticleService(gemini, scraper)
 orchestrator = OrchestratorAgent()
+image_tool = ImageTool(gemini, scraper)
 publisher_tool = WordPressTool()
 
 
@@ -321,15 +323,59 @@ def update_article(article_id: int, payload: ArticleUpdate, user: dict = Depends
     return article
 
 
+def _regenerate_article_blog(article_id: int, user: dict) -> dict:
+    existing = get_article(article_id, user)
+    draft = gemini.generate_article(
+        existing["keyword"],
+        existing["tone"],
+        existing["length"],
+        website_context=existing.get("target_url") or "",
+    )
+    article = article_service.update_generated_content(
+        article_id,
+        user["id"],
+        title=draft["title"],
+        content=draft["content"],
+        generation_source=draft["generation_source"],
+    )
+    write_log(user["id"], "Article content regenerated", "success", article["title"])
+    return article
+
+
+@router.post("/{article_id}/regenerate/blog")
+def regenerate_article_blog(article_id: int, user: dict = Depends(current_user)):
+    return _regenerate_article_blog(article_id, user)
+
+
+@router.post("/{article_id}/regenerate/image")
+def regenerate_article_image(
+    article_id: int,
+    payload: ArticleImageRegenerateRequest,
+    user: dict = Depends(current_user),
+):
+    existing = get_article(article_id, user)
+    cover = image_tool.create_cover(
+        payload.title,
+        existing["keyword"],
+        existing.get("target_url") or "",
+        article_summary=payload.content[:2000],
+        supporting_keywords=[],
+        site_id=f"rankforge-user-{user['id']}",
+    )
+    article = article_service.update_article_cover(
+        article_id,
+        user["id"],
+        image_url=cover["image_url"],
+        image_alt=cover["image_alt"],
+        image_metadata=cover.get("image_metadata"),
+    )
+    write_log(user["id"], "Article cover image regenerated", "success", article["title"])
+    return article
+
+
 @router.post("/{article_id}/regenerate")
 def regenerate_article(article_id: int, user: dict = Depends(current_user)):
-    existing = get_article(article_id, user)
-    draft = gemini.generate_article(existing["keyword"], existing["tone"], existing["length"])
-    return update_article(
-        article_id,
-        ArticleUpdate(title=draft["title"], content=draft["content"], generation_source=draft["generation_source"], status="Draft"),
-        user,
-    )
+    return _regenerate_article_blog(article_id, user)
 
 
 @router.delete("/{article_id}")

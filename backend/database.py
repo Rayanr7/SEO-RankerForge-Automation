@@ -52,6 +52,7 @@ def init_db() -> None:
                 target_url_message TEXT,
                 image_url TEXT,
                 image_alt TEXT,
+                image_metadata TEXT,
                 publisher TEXT DEFAULT 'wordpress',
                 published_url TEXT,
                 scheduled_at TEXT,
@@ -121,6 +122,7 @@ def init_db() -> None:
         _ensure_column(db, "articles", "target_url_message", "TEXT")
         _ensure_column(db, "articles", "image_url", "TEXT")
         _ensure_column(db, "articles", "image_alt", "TEXT")
+        _ensure_column(db, "articles", "image_metadata", "TEXT")
         _ensure_column(db, "articles", "publisher", "TEXT DEFAULT 'wordpress'")
         _ensure_column(db, "articles", "published_url", "TEXT")
         _ensure_column(db, "keywords", "trend_score", "INTEGER")

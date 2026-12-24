@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
@@ -18,6 +19,13 @@ class ArticleService:
         article = row_to_dict(row)
         if article:
             article["content"] = self.gemini.clean_article_content(article.get("content") or "")
+            image_metadata = article.get("image_metadata")
+            if isinstance(image_metadata, str):
+                try:
+                    image_metadata = json.loads(image_metadata)
+                except json.JSONDecodeError:
+                    image_metadata = None
+            article["image_metadata"] = image_metadata if isinstance(image_metadata, dict) else None
             if not (article.get("image_url") or "").startswith("data:image/"):
                 article["image_url"] = self.scraper.embedded_cover(
                     article.get("image_url"),
@@ -81,6 +89,7 @@ class ArticleService:
         target_url_message: str | None = None,
         image_url: str | None = None,
         image_alt: str | None = None,
+        image_metadata: dict | None = None,
         publisher: str = "wordpress",
         published_url: str | None = None,
         scheduled_at: str | None = None,
@@ -90,8 +99,8 @@ class ArticleService:
             cursor = db.execute(
                 """
                 INSERT INTO articles
-                (user_id, keyword, tone, length, title, content, generation_source, status, target_url, target_url_status, suggested_post_url, target_url_message, image_url, image_alt, publisher, published_url, scheduled_at, created_at, updated_at, published_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (user_id, keyword, tone, length, title, content, generation_source, status, target_url, target_url_status, suggested_post_url, target_url_message, image_url, image_alt, image_metadata, publisher, published_url, scheduled_at, created_at, updated_at, published_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     user_id,
@@ -108,6 +117,7 @@ class ArticleService:
                     target_url_message,
                     image_url,
                     image_alt,
+                    json.dumps(image_metadata, ensure_ascii=False) if image_metadata else None,
                     publisher,
                     published_url,
                     scheduled_at,
@@ -143,3 +153,62 @@ class ArticleService:
                 (title, content, generation_source, status, scheduled_at, utc_now(), published_at, publisher, published_url, article_id, user_id),
             )
             return self.article_from_row(db.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone())
+
+    def update_generated_content(
+        self,
+        article_id: int,
+        user_id: int,
+        *,
+        title: str,
+        content: str,
+        generation_source: str,
+    ) -> dict:
+        with get_db() as db:
+            db.execute(
+                """
+                UPDATE articles
+                SET title = ?, content = ?, generation_source = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (title, content, generation_source, utc_now(), article_id, user_id),
+            )
+            row = db.execute(
+                "SELECT * FROM articles WHERE id = ? AND user_id = ?",
+                (article_id, user_id),
+            ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Article not found")
+        return self.article_from_row(row)
+
+    def update_article_cover(
+        self,
+        article_id: int,
+        user_id: int,
+        *,
+        image_url: str,
+        image_alt: str,
+        image_metadata: dict | None,
+    ) -> dict:
+        with get_db() as db:
+            db.execute(
+                """
+                UPDATE articles
+                SET image_url = ?, image_alt = ?, image_metadata = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (
+                    image_url,
+                    image_alt,
+                    json.dumps(image_metadata, ensure_ascii=False) if image_metadata else None,
+                    utc_now(),
+                    article_id,
+                    user_id,
+                ),
+            )
+            row = db.execute(
+                "SELECT * FROM articles WHERE id = ? AND user_id = ?",
+                (article_id, user_id),
+            ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Article not found")
+        return self.article_from_row(row)

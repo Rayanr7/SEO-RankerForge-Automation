@@ -51,6 +51,11 @@ class ArticleUpdate(BaseModel):
     scheduled_at: str | None = None
 
 
+class ArticleImageRegenerateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    content: str = Field(min_length=1, max_length=50000)
+
+
 class KeywordRequest(BaseModel):
     url: str = Field(min_length=8, max_length=500)
     count: int = Field(default=20, ge=1, le=100)
