@@ -32,6 +32,7 @@ class ImageAgent(BaseAgent):
             state.get("source_image_url"),
             article_summary=article_summary,
             supporting_keywords=supporting_keywords,
+            site_id=f"rankforge-user-{state['user_id']}",
         )
         return {**state, "cover": cover}
 
