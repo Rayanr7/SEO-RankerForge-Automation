@@ -87,7 +87,7 @@ The image finder records source, provider, license, author, and judge fields whe
 
 ```text
 .
-├── Readme.md
+├── README.md
 ├── docs/architecture.md
 ├── backend/
 │   ├── .env.example

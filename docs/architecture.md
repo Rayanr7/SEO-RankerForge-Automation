@@ -1,6 +1,6 @@
 # RankForge architecture
 
-This note gives the code-level view of the current system. Setup steps, provider configuration, API routes, limitations, and the user flow live in the root [README](../Readme.md).
+This note gives the code-level view of the current system. Setup steps, provider configuration, API routes, limitations, and the user flow live in the root [README](../README.md).
 
 ## Runtime boundary
 
