@@ -1,81 +1,41 @@
-# RankForge Multi-Agent SEO AI Engine Architecture
+# RankForge architecture
 
-RankForge is organized as a FastAPI backend, React frontend, and SQLite datastore. The backend now uses a multi-agent article workflow coordinated by a central orchestrator.
+This note gives the code-level view of the current system. Setup steps, provider configuration, API routes, limitations, and the user flow live in the root [README](../Readme.md).
 
-## Backend Layout
-
-```text
-Backend/
-├── agents/
-│   ├── orchestrator.py
-│   ├── keyword_agent.py
-│   ├── research_agent.py
-│   ├── planner_agent.py
-│   ├── writer_agent.py
-│   ├── seo_agent.py
-│   ├── image_agent.py
-│   ├── publishing_agent.py
-│   └── analytics_agent.py
-├── workflows/
-│   └── article_workflow.py
-├── tools/
-│   ├── scraper_tool.py
-│   ├── keyword_tool.py
-│   ├── image_tool.py
-│   └── wordpress_tool.py
-├── services/
-├── routes/
-└── main.py
-```
-
-The existing `Backend` directory is the backend root. On case-insensitive Windows filesystems this is equivalent to the requested `backend/` path.
-
-## Agent Workflow
+## Runtime boundary
 
 ```text
-User Topic
--> Keyword Research Agent
--> Research Agent
--> Content Planner Agent
--> Writer Agent
--> SEO Optimization Agent
--> Image Agent
--> Publishing Agent
--> Analytics Agent
+React browser app (frontend/)
+  pages → frontend/utils/api.js → JSON + Authorization bearer token
+                                      ↓
+FastAPI app (backend/main.py)
+  routers → services/tools → agent orchestrator → SQLite
 ```
 
-`agents/orchestrator.py` creates the ordered agent list and calls `workflows/article_workflow.py`. The workflow uses LangGraph when installed and falls back to the same sequential execution path if the dependency is not available, so local development remains resilient.
+The frontend is a Vite application. FastAPI initializes the local SQLite schema at startup, checks due schedule status at startup and during requests, then registers the auth, articles, keywords, analytics, blogs, and credentials routers.
 
-## Agent Responsibilities
+## Article generation sequence
 
-- Keyword Research Agent: selects the primary topic keyword and creates supporting keyword ideas.
-- Research Agent: validates the target publishing URL and prepares website context.
-- Content Planner Agent: prepares outline and supporting keyword structure.
-- Writer Agent: drafts the article through the AI content service.
-- SEO Optimization Agent: analyzes word count, headings, and readability signals.
-- Image Agent: selects or creates a cover image and alt text.
-- Publishing Agent: persists the generated draft and prepares publisher handoff data.
-- Analytics Agent: estimates ranking lift and records performance metadata.
+`POST /articles/generate` authenticates and validates the request, then calls `OrchestratorAgent.generate_article()`. The orchestrator initializes state with the account, topic, tone, length, optional target URL, publisher, and agent result list. `ArticleWorkflow` creates a linear LangGraph `StateGraph`:
 
-## Extensibility
+```text
+START → KeywordResearchAgent → ResearchAgent → ContentPlannerAgent
+      → WriterAgent → SEOOptimizationAgent → ImageAgent
+      → PublishingAgent → AnalyticsAgent → END
+```
 
-Agents inherit from `BaseAgent` and expose a single `execute(state)` method. New agents can be added by creating a new file in `agents/` and registering it in `OrchestratorAgent` without modifying existing agents.
+Each `BaseAgent.run()` records execution time, status, and a short output summary in `agent_logs`. If LangGraph cannot be imported or compiled, the workflow calls the same agents in the same order in a normal Python loop.
 
-Tool wrappers isolate external capabilities:
+The writer receives the planning and research state and calls the service in `services/gemini_service.py` (a legacy class name). Provider order is OpenRouter, Grok, Groq, Gemini, then a deterministic local fallback. SEO checks and ranking projections are local heuristics.
 
-- `ScraperTool` wraps scraping, URL validation, and previews.
-- `KeywordTool` wraps keyword generation.
-- `ImageTool` wraps cover label and image creation.
-- `WordPressTool` is the publishing abstraction for future CMS API posting.
+## Cover selection and generation
 
-## Execution Logs
+`ImageAgent` passes article context to `ImageTool`. `BlogImageFinder` runs the vendored finder script in `tools/blog_image_finder/`, searches Pexels/Pixabay/Openverse/Wikimedia, and requests a no-credit license. If OpenRouter is configured it enables a vision judge; a lexical topic match is the fallback guard. An acceptable stock image is embedded into the article with source and license metadata.
 
-Each agent run writes to `agent_logs` with:
+When stock search has no acceptable result, `DiffusersImageService` adds `backend/diffusers-main/src` to Python's import path, loads the configured Hugging Face DiffusionPipeline (default SD-Turbo), and generates a 512×512 PNG. It uses CUDA when available and float32 CPU otherwise. Subsequent fallbacks are OpenAI Images, Clipdrop, and a locally generated SVG cover. Image provider failures are logged and allow the next fallback to run.
 
-- agent name
-- task performed
-- execution time in milliseconds
-- output summary
-- status
+## Persistence and publishing boundary
 
-The existing `logs` table remains for user workflow activity. Analytics exposes both regular logs and agent execution logs.
+`database.py` owns SQLite connections, schema initialization, and log writes. `PublishingAgent` saves the article and cover data, and `WordPressTool` prepares CMS handoff information. Remote WordPress, Ghost, and Webflow APIs are not called. Publishing and scheduled publishing update local database status only.
+
+Passwords are PBKDF2-HMAC-SHA256 hashes with random salts. `utils/security.py` issues and validates project-local HS256 bearer tokens. Publisher credentials are currently persisted as plaintext in SQLite, so this implementation is for local/demo use until credential encryption and deployment controls are added.
